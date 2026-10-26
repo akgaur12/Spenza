@@ -83,6 +83,7 @@ def _proposal_result(action: AIPendingAction) -> str:
         "recurring_expense_id": (
             str(state.recurring_expense_id) if state.recurring_expense_id else None
         ),
+        "category_id": str(state.category_id) if state.category_id else None,
         "expires_at": action.expires_at.isoformat(),
         "note": (
             "NOT saved yet. Tell the user to review and confirm the card; "

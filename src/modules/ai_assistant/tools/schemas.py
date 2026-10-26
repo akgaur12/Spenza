@@ -228,3 +228,24 @@ class ProposeUpdateRecurringExpenseArgs(BaseModel):
             }
         }
     )
+
+
+class ProposeCreateCategoryArgs(BaseModel):
+    name: str = Field(..., description="Name of the new category, e.g. 'Gym'.")
+    icon: str | None = Field(
+        default=None, description="Optional single emoji for the category, e.g. '🏋️'."
+    )
+
+    model_config = ConfigDict(json_schema_extra={"example": {"name": "Gym", "icon": "🏋️"}})
+
+
+class ProposeUpdateCategoryArgs(BaseModel):
+    category_name: str = Field(
+        ..., description="Exact current name of one of the user's OWN categories to edit."
+    )
+    new_name: str | None = Field(default=None, description="New name, if renaming.")
+    icon: str | None = Field(default=None, description="New emoji icon, if changing it.")
+
+    model_config = ConfigDict(
+        json_schema_extra={"example": {"category_name": "Gym", "new_name": "Fitness"}}
+    )

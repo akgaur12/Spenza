@@ -38,6 +38,8 @@ from src.modules.ai_assistant.schemas import (
 )
 from src.modules.ai_assistant.service import ChatService
 from src.modules.ai_assistant.streaming.sse import sse_response
+from src.modules.categories.models import Category
+from src.modules.categories.schemas import to_response as to_category_response
 from src.modules.expenses.models import Expense
 from src.modules.expenses.schemas import to_response as to_expense_response
 from src.modules.recurring_expenses.models import RecurringExpense
@@ -201,7 +203,7 @@ action_router = APIRouter(prefix="/api/v1/ai-assistant/actions", tags=["ai-assis
 
 
 def _action_result(
-    action: AIPendingAction, record: Expense | RecurringExpense | None
+    action: AIPendingAction, record: Expense | RecurringExpense | Category | None
 ) -> ActionResultResponse:
     return ActionResultResponse(
         action=to_action_state(action),
@@ -213,6 +215,7 @@ def _action_result(
             if isinstance(record, RecurringExpense)
             else None
         ),
+        category=to_category_response(record) if isinstance(record, Category) else None,
     )
 
 

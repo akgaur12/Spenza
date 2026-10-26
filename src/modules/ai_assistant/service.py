@@ -73,7 +73,8 @@ def _to_lc_message(message: ChatMessage, cards: list[ActionState] | None = None)
     if message.role is ChatMessageRole.ASSISTANT:
         notes = "".join(
             f"\n[Proposal card shown to the user: {c.action_type.value} "
-            f'"{c.summary.description}" ₹{c.summary.amount}, status: {c.status.value}]'
+            f'"{getattr(c.summary, "description", None) or getattr(c.summary, "name", "")}", '
+            f"status: {c.status.value}]"
             for c in cards or []
         )
         return AIMessage(content=message.content + notes)

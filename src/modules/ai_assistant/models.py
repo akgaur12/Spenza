@@ -242,6 +242,9 @@ class AIPendingAction(Base):
     result_recurring_expense_id: Mapped[uuid.UUID | None] = mapped_column(
         Uuid, ForeignKey("recurring_expenses.id", ondelete="SET NULL"), nullable=True
     )
+    result_category_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid, ForeignKey("categories.id", ondelete="SET NULL"), nullable=True
+    )
     created_at: Mapped[datetime] = mapped_column(
         UTCDateTime, default=lambda: datetime.now(UTC), nullable=False
     )

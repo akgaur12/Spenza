@@ -33,6 +33,10 @@ from src.modules.ai_assistant.exceptions import (
 from src.modules.ai_assistant.models import AIPendingAction
 from src.modules.ai_assistant.permissions.service import AIAssistantPermissionService
 from src.modules.ai_assistant.repository import PendingActionRepository
+from src.modules.categories.exceptions import CategoryNotFoundError
+from src.modules.categories.models import Category
+from src.modules.categories.schemas import CategoryCreate, CategoryUpdate
+from src.modules.categories.service import CategoryService
 from src.modules.expenses.exceptions import ExpenseNotFoundError
 from src.modules.expenses.models import Expense
 from src.modules.expenses.schemas import ExpenseCreate, ExpenseUpdate
@@ -59,6 +63,7 @@ class PendingActionService:
         self._actions = PendingActionRepository(session)
         self._expenses = ExpenseService(session)
         self._recurring = RecurringExpenseService(session)
+        self._categories = CategoryService(session)
         self._permissions = AIAssistantPermissionService(session)
 
     # ── Propose (called from the LLM tools) ───────────────────────────────
@@ -117,7 +122,7 @@ class PendingActionService:
 
     async def get_state(
         self, action_id: uuid.UUID, user: User
-    ) -> tuple[AIPendingAction, Expense | RecurringExpense | None]:
+    ) -> tuple[AIPendingAction, Expense | RecurringExpense | Category | None]:
         action = await self.get_for_user(action_id, user)
         return action, await self._load_result_expense(action, user)
 
@@ -138,7 +143,7 @@ class PendingActionService:
 
     async def confirm(
         self, action_id: uuid.UUID, user: User
-    ) -> tuple[AIPendingAction, Expense | RecurringExpense | None]:
+    ) -> tuple[AIPendingAction, Expense | RecurringExpense | Category | None]:
         await self._permissions.check_can_modify_expenses(user)
         user_id = user.id  # captured: `user` is expired by any rollback below
         action = await self.get_for_user(action_id, user)
@@ -180,7 +185,9 @@ class PendingActionService:
             )
             raise AIActionFailedError(_failure_message(exc)) from exc
 
-        if isinstance(expense, RecurringExpense):
+        if isinstance(expense, Category):
+            await self._actions.set_result_category(action_id, expense.id)
+        elif isinstance(expense, RecurringExpense):
             await self._actions.set_result_recurring_expense(action_id, expense.id)
         else:
             await self._actions.set_result_expense(action_id, expense.id)
@@ -221,7 +228,9 @@ class PendingActionService:
 
     # ── Internals ─────────────────────────────────────────────────────────
 
-    async def _execute(self, action: AIPendingAction, user: User) -> Expense | RecurringExpense:
+    async def _execute(
+        self, action: AIPendingAction, user: User
+    ) -> Expense | RecurringExpense | Category:
         payload = action.payload
         if action.action_type is PendingActionType.CREATE_EXPENSE:
             return await self._expenses.create_for_user(
@@ -258,20 +267,30 @@ class PendingActionService:
                 user,
                 RecurringExpenseUpdate(**payload["changes"]),
             )
+        if action.action_type is PendingActionType.CREATE_CATEGORY:
+            return await self._categories.create_for_user(
+                user, CategoryCreate(name=payload["name"], icon=payload.get("icon"))
+            )
+        if action.action_type is PendingActionType.UPDATE_CATEGORY:
+            return await self._categories.update_for_user(
+                uuid.UUID(payload["category_id"]), user, CategoryUpdate(**payload["changes"])
+            )
         raise AIActionFailedError("Unsupported action type.")
 
     async def _load_result_expense(
         self, action: AIPendingAction, user: User
-    ) -> Expense | RecurringExpense | None:
+    ) -> Expense | RecurringExpense | Category | None:
         if action.status is not PendingActionStatus.CONFIRMED:
             return None
-        expense_id, recurring_id = target_ids(action)
+        expense_id, recurring_id, category_id = target_ids(action)
         try:
+            if category_id is not None:
+                return await self._categories.get_for_user(category_id, user)
             if recurring_id is not None:
                 return await self._recurring.get_for_user(recurring_id, user)
             if expense_id is not None:
                 return await self._expenses.get_for_user(expense_id, user)
-        except (ExpenseNotFoundError, RecurringExpenseNotFoundError):
+        except (ExpenseNotFoundError, RecurringExpenseNotFoundError, CategoryNotFoundError):
             return None  # deleted since
         return None
 

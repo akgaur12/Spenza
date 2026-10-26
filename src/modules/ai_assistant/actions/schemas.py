@@ -12,6 +12,7 @@ from pydantic import BaseModel
 
 from src.modules.ai_assistant.enums import PendingActionStatus, PendingActionType
 from src.modules.ai_assistant.models import AIPendingAction
+from src.modules.categories.schemas import CategoryResponse
 from src.modules.expenses.schemas import ExpenseResponse
 from src.modules.recurring_expenses.enums import Frequency, GenerationMode
 from src.modules.recurring_expenses.schemas import RecurringExpenseResponse
@@ -34,6 +35,11 @@ class ActionRecurringValues(BaseModel):
     end_date: date | None
 
 
+class ActionCategoryValues(BaseModel):
+    name: str
+    icon: str | None
+
+
 class ActionState(BaseModel):
     """`status` is the *effective* status: a still-`pending` action past
     its `expires_at` is reported `expired` even before anything has
@@ -44,11 +50,13 @@ class ActionState(BaseModel):
     action_type: PendingActionType
     status: PendingActionStatus
     # Expense actions carry `spent_at`; recurring actions carry
-    # `frequency`/`generation_mode`/`start_date`/`end_date` instead.
-    summary: ActionExpenseValues | ActionRecurringValues
-    previous: ActionExpenseValues | ActionRecurringValues | None
+    # `frequency`/`generation_mode`/`start_date`/`end_date`; category actions
+    # carry just `name`/`icon`. Tell them apart by `action_type`.
+    summary: ActionExpenseValues | ActionRecurringValues | ActionCategoryValues
+    previous: ActionExpenseValues | ActionRecurringValues | ActionCategoryValues | None
     expense_id: uuid.UUID | None
     recurring_expense_id: uuid.UUID | None
+    category_id: uuid.UUID | None
     chat_id: uuid.UUID
     message_id: uuid.UUID | None
     created_at: datetime
@@ -59,12 +67,14 @@ class ActionState(BaseModel):
 class ActionResultResponse(BaseModel):
     """`expense` is the created/updated expense once `action.status` is
     `confirmed` for an expense action, otherwise null; likewise
-    `recurring_expense` for a recurring-expense action.
+    `recurring_expense` for a recurring-expense action and `category` for a
+    category action.
     """
 
     action: ActionState
     expense: ExpenseResponse | None
     recurring_expense: RecurringExpenseResponse | None = None
+    category: CategoryResponse | None = None
 
 
 def effective_status(action: AIPendingAction, now: datetime | None = None) -> PendingActionStatus:
@@ -74,19 +84,30 @@ def effective_status(action: AIPendingAction, now: datetime | None = None) -> Pe
     return action.status
 
 
-_UPDATE_TYPES = (PendingActionType.UPDATE_EXPENSE, PendingActionType.UPDATE_RECURRING_EXPENSE)
+_UPDATE_TYPES = (
+    PendingActionType.UPDATE_EXPENSE,
+    PendingActionType.UPDATE_RECURRING_EXPENSE,
+    PendingActionType.UPDATE_CATEGORY,
+)
 _RECURRING_TYPES = (
     PendingActionType.CREATE_RECURRING_EXPENSE,
     PendingActionType.UPDATE_RECURRING_EXPENSE,
 )
 
 
+_CATEGORY_TYPES = (PendingActionType.CREATE_CATEGORY, PendingActionType.UPDATE_CATEGORY)
+
+
 def is_recurring(action_type: PendingActionType) -> bool:
     return action_type in _RECURRING_TYPES
 
 
-def _values(raw: dict[str, Any], *, recurring: bool) -> ActionExpenseValues | ActionRecurringValues:
-    if recurring:
+def _values(
+    raw: dict[str, Any], *, kind: PendingActionType
+) -> ActionExpenseValues | ActionRecurringValues | ActionCategoryValues:
+    if kind in _CATEGORY_TYPES:
+        return ActionCategoryValues(name=raw["name"], icon=raw.get("icon"))
+    if kind in _RECURRING_TYPES:
         return ActionRecurringValues(
             description=raw["description"],
             amount=Decimal(raw["amount"]),
@@ -104,35 +125,42 @@ def _values(raw: dict[str, Any], *, recurring: bool) -> ActionExpenseValues | Ac
     )
 
 
-def target_ids(action: AIPendingAction) -> tuple[uuid.UUID | None, uuid.UUID | None]:
-    """`(expense_id, recurring_expense_id)`: for updates the record being
-    changed, for creates the new record once confirmed.
+def target_ids(
+    action: AIPendingAction,
+) -> tuple[uuid.UUID | None, uuid.UUID | None, uuid.UUID | None]:
+    """`(expense_id, recurring_expense_id, category_id)`: for updates the
+    record being changed, for creates the new record once confirmed.
     """
     payload = action.payload
     match action.action_type:
         case PendingActionType.UPDATE_EXPENSE:
-            return uuid.UUID(payload["expense_id"]), None
+            return uuid.UUID(payload["expense_id"]), None, None
         case PendingActionType.UPDATE_RECURRING_EXPENSE:
-            return None, uuid.UUID(payload["recurring_expense_id"])
+            return None, uuid.UUID(payload["recurring_expense_id"]), None
         case PendingActionType.CREATE_RECURRING_EXPENSE:
-            return None, action.result_recurring_expense_id
+            return None, action.result_recurring_expense_id, None
+        case PendingActionType.UPDATE_CATEGORY:
+            return None, None, uuid.UUID(payload["category_id"])
+        case PendingActionType.CREATE_CATEGORY:
+            return None, None, action.result_category_id
         case _:
-            return action.result_expense_id, None
+            return action.result_expense_id, None, None
 
 
 def to_action_state(action: AIPendingAction, now: datetime | None = None) -> ActionState:
     payload = action.payload
-    is_update = action.action_type in _UPDATE_TYPES
-    recurring = is_recurring(action.action_type)
-    expense_id, recurring_expense_id = target_ids(action)
+    kind = action.action_type
+    is_update = kind in _UPDATE_TYPES
+    expense_id, recurring_expense_id, category_id = target_ids(action)
     return ActionState(
         action_id=action.id,
-        action_type=action.action_type,
+        action_type=kind,
         status=effective_status(action, now),
-        summary=_values(payload["proposed"] if is_update else payload, recurring=recurring),
-        previous=_values(payload["previous"], recurring=recurring) if is_update else None,
+        summary=_values(payload["proposed"] if is_update else payload, kind=kind),
+        previous=_values(payload["previous"], kind=kind) if is_update else None,
         expense_id=expense_id,
         recurring_expense_id=recurring_expense_id,
+        category_id=category_id,
         chat_id=action.chat_id,
         message_id=action.message_id,
         created_at=action.created_at,

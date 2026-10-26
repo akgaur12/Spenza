@@ -11,6 +11,7 @@ from langchain_core.tools import BaseTool
 from src.modules.ai_assistant.tools import (
     analytics,
     categories,
+    category_actions,
     expense_actions,
     expenses,
     recurring,
@@ -35,4 +36,5 @@ def build_tool_registry(ctx: ToolContext, *, allow_expense_writes: bool = False)
     if allow_expense_writes:
         tools.extend(expense_actions.build_tools(ctx))
         tools.extend(recurring_actions.build_tools(ctx))
+        tools.extend(category_actions.build_tools(ctx))
     return tools

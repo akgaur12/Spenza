@@ -780,6 +780,8 @@ async def test_no_delete_tool_or_endpoint_exists(
         "update_expense",
         "create_recurring_expense",
         "update_recurring_expense",
+        "create_category",
+        "update_category",
     }
 
     paths = app.openapi()["paths"]

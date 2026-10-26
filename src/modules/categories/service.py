@@ -62,6 +62,18 @@ class CategoryService:
         logger.info("category.updated", category_id=str(category.id), user_id=str(user.id))
         return category
 
+    async def ensure_name_available_for_user(
+        self, user: User, name: str, *, exclude_id: uuid.UUID | None = None
+    ) -> None:
+        """The same duplicate-name rule `create_for_user`/`update_for_user`
+        enforce, exposed so a caller can check it up front.
+        """
+        await self._ensure_name_available(user.id, name, exclude_id=exclude_id)
+
+    async def get_owned_by_user(self, category_id: uuid.UUID, user: User) -> Category:
+        """A category the user may modify (their own); 403 for a system one."""
+        return await self._get_owned_by_user(category_id, user)
+
     async def delete_for_user(self, category_id: uuid.UUID, user: User) -> None:
         category = await self._get_owned_by_user(category_id, user)
         category.is_active = False

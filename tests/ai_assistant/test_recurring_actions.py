@@ -280,6 +280,8 @@ async def test_tools_bound_only_with_flag_and_nothing_destructive(
         "propose_update_expense",
         "propose_create_recurring_expense",
         "propose_update_recurring_expense",
+        "propose_create_category",
+        "propose_update_category",
     }
     destructive = ("delete", "remove", "pause", "resume", "cancel", "run_now")
     assert not [n for n in on if any(w in n for w in destructive)]
