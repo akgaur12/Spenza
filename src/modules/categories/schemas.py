@@ -71,12 +71,13 @@ class CategoryListItem(BaseModel):
     name: str
     icon: str | None
     is_system: bool
+    # False only for the user's own archived categories (`?status=archived|all`).
+    is_active: bool
 
 
 class CategoryResponse(CategoryListItem):
     """Full shape used for create/update/get and admin listings."""
 
-    is_active: bool
     created_at: datetime
     updated_at: datetime
 
@@ -95,6 +96,7 @@ def to_list_item(category: Category) -> CategoryListItem:
         name=category.name,
         icon=category.icon,
         is_system=category.user_id is None,
+        is_active=category.is_active,
     )
 
 

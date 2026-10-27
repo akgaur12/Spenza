@@ -10,6 +10,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.logger import get_logger
+from src.modules.categories.enums import CategoryListStatus
 from src.modules.categories.exceptions import (
     CategoryAlreadyExistsError,
     CategoryNotFoundError,
@@ -30,8 +31,17 @@ class CategoryService:
 
     # ── User-facing ──────────────────────────────────────────────────────
 
-    async def list_for_user(self, user: User, *, search: str | None) -> list[Category]:
-        return await self._categories.list_visible_to_user(user.id, search=search)
+    async def list_for_user(
+        self,
+        user: User,
+        *,
+        search: str | None,
+        status: CategoryListStatus = CategoryListStatus.ACTIVE,
+    ) -> list[Category]:
+        """Defaults to active only — the expense/recurring forms and the AI
+        assistant's tools rely on that and never pass `status`.
+        """
+        return await self._categories.list_visible_to_user(user.id, search=search, status=status)
 
     async def get_for_user(self, category_id: uuid.UUID, user: User) -> Category:
         category = await self._categories.get_by_id(category_id)
@@ -62,6 +72,32 @@ class CategoryService:
         logger.info("category.updated", category_id=str(category.id), user_id=str(user.id))
         return category
 
+    async def restore_for_user(self, category_id: uuid.UUID, user: User) -> Category:
+        """Un-archives one of the user's own categories. Idempotent for an
+        already-active one. Refuses (409) when the name is now taken — by
+        another category of theirs or by an active system category — so the
+        user renames it first; a rename works on an archived category.
+        """
+        user_id = user.id
+        category = await self._get_owned_by_user(category_id, user)
+        if category.is_active:
+            return category
+
+        name_taken = (
+            "Another category already uses this name. Rename this category before restoring it."
+        )
+        await self._ensure_name_available(
+            user_id, category.name, exclude_id=category.id, message=name_taken
+        )
+        system = await self._categories.find_by_name(None, category.name)
+        if system is not None and system.is_active:
+            raise CategoryAlreadyExistsError(name_taken)
+
+        category.is_active = True
+        await self._flush_checked()
+        logger.info("category.restored", category_id=str(category.id), user_id=str(user_id))
+        return category
+
     async def ensure_name_available_for_user(
         self, user: User, name: str, *, exclude_id: uuid.UUID | None = None
     ) -> None:
@@ -75,10 +111,30 @@ class CategoryService:
         return await self._get_owned_by_user(category_id, user)
 
     async def delete_for_user(self, category_id: uuid.UUID, user: User) -> None:
+        """A category nothing references is deleted for good (its name
+        becomes reusable). One still used by expenses/recurring expenses is
+        only soft-deleted (`is_active=False`), so history keeps its label.
+        """
+        user_id = user.id  # captured: a rollback below expires `user`
         category = await self._get_owned_by_user(category_id, user)
+        if not await self._categories.is_in_use(category.id):
+            try:
+                await self._categories.delete(category)
+                await self._categories.flush()
+            except IntegrityError:
+                # An expense was attached between the check and the delete.
+                await self._session.rollback()
+                category = await self._get_owned_by_user(category_id, user)
+            else:
+                logger.info(
+                    "category.deleted_permanently",
+                    category_id=str(category_id),
+                    user_id=str(user_id),
+                )
+                return
         category.is_active = False
         await self._categories.flush()
-        logger.info("category.deleted", category_id=str(category.id), user_id=str(user.id))
+        logger.info("category.deleted", category_id=str(category.id), user_id=str(user_id))
 
     async def _get_owned_by_user(self, category_id: uuid.UUID, user: User) -> Category:
         """Fetch a category the given user may modify (their own, active or
@@ -143,10 +199,11 @@ class CategoryService:
         name: str,
         *,
         exclude_id: uuid.UUID | None = None,
+        message: str | None = None,
     ) -> None:
         existing = await self._categories.find_by_name(user_id, name, exclude_id=exclude_id)
         if existing is not None:
-            raise CategoryAlreadyExistsError()
+            raise CategoryAlreadyExistsError(message)
 
     async def _flush_checked(self) -> None:
         """Flush, translating a DB-level unique-index violation — a race

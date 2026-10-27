@@ -268,6 +268,9 @@ async def test_inactive_category_rejected(
 ) -> None:
     await login_user_a(client, email_backend)
     category_id = await create_category(client, "Hobby")
+    # Only a category that is still in use is archived on delete; an unused
+    # one is removed for good (and would be reported as not found instead).
+    await create_expense(client, category_id=category_id, spent_at="2025-01-01T00:00:00+00:00")
     await deactivate_category(client, category_id)
 
     content = build_csv_bytes([("01-Jan-2025", "Hobby", "Paint", "500")])
