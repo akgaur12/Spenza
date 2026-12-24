@@ -40,6 +40,8 @@ from src.modules.ai_assistant.service import ChatService
 from src.modules.ai_assistant.streaming.sse import sse_response
 from src.modules.expenses.models import Expense
 from src.modules.expenses.schemas import to_response as to_expense_response
+from src.modules.recurring_expenses.models import RecurringExpense
+from src.modules.recurring_expenses.schemas import to_response as to_recurring_response
 from src.modules.users.dependencies import CurrentUser
 
 chat_router = APIRouter(prefix="/api/v1/chats", tags=["chats"])
@@ -198,10 +200,19 @@ async def cancel_message(
 action_router = APIRouter(prefix="/api/v1/ai-assistant/actions", tags=["ai-assistant"])
 
 
-def _action_result(action: AIPendingAction, expense: Expense | None) -> ActionResultResponse:
+def _action_result(
+    action: AIPendingAction, record: Expense | RecurringExpense | None
+) -> ActionResultResponse:
     return ActionResultResponse(
         action=to_action_state(action),
-        expense=to_expense_response(expense, expense.category) if expense is not None else None,
+        expense=(
+            to_expense_response(record, record.category) if isinstance(record, Expense) else None
+        ),
+        recurring_expense=(
+            to_recurring_response(record, record.category)
+            if isinstance(record, RecurringExpense)
+            else None
+        ),
     )
 
 

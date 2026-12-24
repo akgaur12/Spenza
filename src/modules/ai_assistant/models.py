@@ -228,7 +228,7 @@ class AIPendingAction(Base):
         Uuid, ForeignKey("chat_messages.id", ondelete="SET NULL"), nullable=True, index=True
     )
     action_type: Mapped[PendingActionType] = mapped_column(
-        Enum(PendingActionType, native_enum=False, length=20), nullable=False
+        Enum(PendingActionType, native_enum=False, length=40), nullable=False
     )
     payload: Mapped[dict[str, Any]] = mapped_column(_JSONVariant, nullable=False)
     status: Mapped[PendingActionStatus] = mapped_column(
@@ -238,6 +238,9 @@ class AIPendingAction(Base):
     )
     result_expense_id: Mapped[uuid.UUID | None] = mapped_column(
         Uuid, ForeignKey("expenses.id", ondelete="SET NULL"), nullable=True
+    )
+    result_recurring_expense_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid, ForeignKey("recurring_expenses.id", ondelete="SET NULL"), nullable=True
     )
     created_at: Mapped[datetime] = mapped_column(
         UTCDateTime, default=lambda: datetime.now(UTC), nullable=False

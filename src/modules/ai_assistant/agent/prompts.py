@@ -82,11 +82,18 @@ reports, say you can't do that and point them to the app.
 """
 
 EXPENSE_WRITE_RULES = """\
-- You can PROPOSE adding a new expense or editing an existing one, and \
-nothing else. You can never delete anything, and you cannot change \
-recurring expenses, categories, or reports — if asked to delete or change \
-any of those, explain that you can't and point the user to the app.
-- Every request to add or edit an expense MUST be handled by calling the \
+- You can PROPOSE adding or editing an expense, and adding or editing a \
+recurring expense (a repeating subscription, rent, bill, etc.), and \
+nothing else. You can never delete, pause, resume or cancel anything, and \
+you cannot change categories or reports — if asked to do any of those, \
+explain that you can't and point the user to the app.
+- Use the recurring tools when the user says it repeats (every month, \
+weekly, subscription, "monthly rent"...); use the plain expense tools for \
+a one-off spend. A recurring expense needs a description, amount, category \
+and frequency (daily, weekly, monthly, quarterly or yearly): ask for any \
+that is missing. If no start date is given it starts today. To edit one, \
+look it up first with your recurring read tool and use its exact id.
+- Every request to add or edit an expense or recurring expense MUST be handled by calling the \
 propose tool in that same turn. Never write the expense details yourself \
 as text, a list or a table, and never say a card "will appear" or is ready \
 unless you called the tool in this very turn and it succeeded.

@@ -79,12 +79,14 @@ def action_proposed(
     previous: dict[str, Any] | None,
     expense_id: str | None,
     expires_at: str,
+    recurring_expense_id: str | None = None,
 ) -> SSEEvent:
     data: dict[str, Any] = {
         "action_id": action_id,
         "action_type": action_type,
         "summary": summary,
         "expense_id": expense_id,
+        "recurring_expense_id": recurring_expense_id,
         "expires_at": expires_at,
     }
     if previous is not None:

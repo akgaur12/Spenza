@@ -20,6 +20,7 @@ from src.core.logger import get_logger
 from src.modules.ai_assistant.actions.schemas import (
     ActionState,
     effective_status,
+    target_ids,
     to_action_state,
 )
 from src.modules.ai_assistant.enums import PendingActionStatus, PendingActionType
@@ -36,6 +37,10 @@ from src.modules.expenses.exceptions import ExpenseNotFoundError
 from src.modules.expenses.models import Expense
 from src.modules.expenses.schemas import ExpenseCreate, ExpenseUpdate
 from src.modules.expenses.service import ExpenseService
+from src.modules.recurring_expenses.exceptions import RecurringExpenseNotFoundError
+from src.modules.recurring_expenses.models import RecurringExpense
+from src.modules.recurring_expenses.schemas import RecurringExpenseCreate, RecurringExpenseUpdate
+from src.modules.recurring_expenses.service import RecurringExpenseService
 from src.modules.users.models import User
 
 logger = get_logger(__name__)
@@ -53,6 +58,7 @@ class PendingActionService:
         self._session = session
         self._actions = PendingActionRepository(session)
         self._expenses = ExpenseService(session)
+        self._recurring = RecurringExpenseService(session)
         self._permissions = AIAssistantPermissionService(session)
 
     # ── Propose (called from the LLM tools) ───────────────────────────────
@@ -111,7 +117,7 @@ class PendingActionService:
 
     async def get_state(
         self, action_id: uuid.UUID, user: User
-    ) -> tuple[AIPendingAction, Expense | None]:
+    ) -> tuple[AIPendingAction, Expense | RecurringExpense | None]:
         action = await self.get_for_user(action_id, user)
         return action, await self._load_result_expense(action, user)
 
@@ -132,7 +138,7 @@ class PendingActionService:
 
     async def confirm(
         self, action_id: uuid.UUID, user: User
-    ) -> tuple[AIPendingAction, Expense | None]:
+    ) -> tuple[AIPendingAction, Expense | RecurringExpense | None]:
         await self._permissions.check_can_modify_expenses(user)
         user_id = user.id  # captured: `user` is expired by any rollback below
         action = await self.get_for_user(action_id, user)
@@ -174,7 +180,10 @@ class PendingActionService:
             )
             raise AIActionFailedError(_failure_message(exc)) from exc
 
-        await self._actions.set_result_expense(action_id, expense.id)
+        if isinstance(expense, RecurringExpense):
+            await self._actions.set_result_recurring_expense(action_id, expense.id)
+        else:
+            await self._actions.set_result_expense(action_id, expense.id)
         await self._session.commit()
         logger.info(
             "ai.action.confirmed",
@@ -212,7 +221,7 @@ class PendingActionService:
 
     # ── Internals ─────────────────────────────────────────────────────────
 
-    async def _execute(self, action: AIPendingAction, user: User) -> Expense:
+    async def _execute(self, action: AIPendingAction, user: User) -> Expense | RecurringExpense:
         payload = action.payload
         if action.action_type is PendingActionType.CREATE_EXPENSE:
             return await self._expenses.create_for_user(
@@ -230,15 +239,41 @@ class PendingActionService:
                 user,
                 ExpenseUpdate(**payload["changes"]),
             )
+        if action.action_type is PendingActionType.CREATE_RECURRING_EXPENSE:
+            return await self._recurring.create_for_user(
+                user,
+                RecurringExpenseCreate(
+                    category_id=uuid.UUID(payload["category_id"]),
+                    description=payload["description"],
+                    amount=payload["amount"],
+                    frequency=payload["frequency"],
+                    generation_mode=payload["generation_mode"],
+                    start_date=payload["start_date"],
+                    end_date=payload["end_date"],
+                ),
+            )
+        if action.action_type is PendingActionType.UPDATE_RECURRING_EXPENSE:
+            return await self._recurring.update_for_user(
+                uuid.UUID(payload["recurring_expense_id"]),
+                user,
+                RecurringExpenseUpdate(**payload["changes"]),
+            )
         raise AIActionFailedError("Unsupported action type.")
 
-    async def _load_result_expense(self, action: AIPendingAction, user: User) -> Expense | None:
-        if action.status is not PendingActionStatus.CONFIRMED or action.result_expense_id is None:
+    async def _load_result_expense(
+        self, action: AIPendingAction, user: User
+    ) -> Expense | RecurringExpense | None:
+        if action.status is not PendingActionStatus.CONFIRMED:
             return None
+        expense_id, recurring_id = target_ids(action)
         try:
-            return await self._expenses.get_for_user(action.result_expense_id, user)
-        except ExpenseNotFoundError:
+            if recurring_id is not None:
+                return await self._recurring.get_for_user(recurring_id, user)
+            if expense_id is not None:
+                return await self._expenses.get_for_user(expense_id, user)
+        except (ExpenseNotFoundError, RecurringExpenseNotFoundError):
             return None  # deleted since
+        return None
 
     async def _expire_if_due(self, action: AIPendingAction) -> AIPendingAction:
         if effective_status(action) is PendingActionStatus.EXPIRED and (

@@ -14,6 +14,7 @@ from src.modules.ai_assistant.tools import (
     expense_actions,
     expenses,
     recurring,
+    recurring_actions,
     reports,
 )
 from src.modules.ai_assistant.tools.context import ToolContext
@@ -33,4 +34,5 @@ def build_tool_registry(ctx: ToolContext, *, allow_expense_writes: bool = False)
     ]
     if allow_expense_writes:
         tools.extend(expense_actions.build_tools(ctx))
+        tools.extend(recurring_actions.build_tools(ctx))
     return tools

@@ -61,6 +61,8 @@ class PendingActionType(StrEnum):
 
     CREATE_EXPENSE = "create_expense"
     UPDATE_EXPENSE = "update_expense"
+    CREATE_RECURRING_EXPENSE = "create_recurring_expense"
+    UPDATE_RECURRING_EXPENSE = "update_recurring_expense"
 
 
 class PendingActionStatus(StrEnum):

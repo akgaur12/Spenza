@@ -775,7 +775,12 @@ async def test_no_delete_tool_or_endpoint_exists(
             )
         }
     assert not [n for n in names if "delete" in n or "remove" in n]
-    assert {t.value for t in PendingActionType} == {"create_expense", "update_expense"}
+    assert {t.value for t in PendingActionType} == {
+        "create_expense",
+        "update_expense",
+        "create_recurring_expense",
+        "update_recurring_expense",
+    }
 
     paths = app.openapi()["paths"]
     action_routes = [

@@ -95,6 +95,7 @@ def _parse_proposal(content: str) -> SSEEvent | None:
         summary=data["summary"],
         previous=data.get("previous"),
         expense_id=data.get("expense_id"),
+        recurring_expense_id=data.get("recurring_expense_id"),
         expires_at=data["expires_at"],
     )
 

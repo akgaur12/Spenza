@@ -168,3 +168,63 @@ class ProposeUpdateExpenseArgs(BaseModel):
             "example": {"expense_id": "5e2f3f3a-8b8a-4b1a-9a1a-6f6a1e2c9d10", "amount": 300}
         }
     )
+
+
+_FREQUENCY_DESC = "One of: daily, weekly, monthly, quarterly, yearly."
+_MODE_DESC = (
+    "'auto' (default) creates the expense automatically each time it is due; "
+    "'reminder' only reminds the user."
+)
+
+
+class ProposeCreateRecurringExpenseArgs(BaseModel):
+    description: str = Field(..., description="What it is, e.g. 'Netflix Subscription'.")
+    amount: float = Field(
+        ..., allow_inf_nan=False, description="Amount in INR per occurrence. Must be > 0."
+    )
+    category: str = Field(..., description="Name of one of the user's categories.")
+    frequency: str = Field(..., description=_FREQUENCY_DESC)
+    start_date: str | None = Field(
+        default=None,
+        description="First occurrence, ISO date YYYY-MM-DD in the user's timezone. Omit for today.",
+    )
+    end_date: str | None = Field(
+        default=None, description="Last date, ISO YYYY-MM-DD. Omit if it never ends."
+    )
+    generation_mode: str | None = Field(default=None, description=_MODE_DESC)
+
+    model_config = ConfigDict(
+        json_schema_extra={
+            "example": {
+                "description": "Netflix Subscription",
+                "amount": 649,
+                "category": "Entertainment",
+                "frequency": "monthly",
+            }
+        }
+    )
+
+
+class ProposeUpdateRecurringExpenseArgs(BaseModel):
+    recurring_expense_id: str = Field(
+        ..., description="Exact id of the recurring expense, from get_recurring_expenses."
+    )
+    description: str | None = Field(default=None, description="New description, if changing.")
+    amount: float | None = Field(
+        default=None, allow_inf_nan=False, description="New amount in INR, if changing."
+    )
+    category: str | None = Field(default=None, description="New category name, if changing.")
+    frequency: str | None = Field(default=None, description=_FREQUENCY_DESC)
+    generation_mode: str | None = Field(default=None, description=_MODE_DESC)
+    end_date: str | None = Field(
+        default=None, description="New last date, ISO YYYY-MM-DD, if changing."
+    )
+
+    model_config = ConfigDict(
+        json_schema_extra={
+            "example": {
+                "recurring_expense_id": "5e2f3f3a-8b8a-4b1a-9a1a-6f6a1e2c9d10",
+                "amount": 699,
+            }
+        }
+    )

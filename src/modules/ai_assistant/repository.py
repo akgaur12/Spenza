@@ -421,5 +421,15 @@ class PendingActionRepository:
             .execution_options(synchronize_session=False)
         )
 
+    async def set_result_recurring_expense(
+        self, action_id: uuid.UUID, recurring_expense_id: uuid.UUID
+    ) -> None:
+        await self._session.execute(
+            update(AIPendingAction)
+            .where(AIPendingAction.id == action_id)
+            .values(result_recurring_expense_id=recurring_expense_id)
+            .execution_options(synchronize_session=False)
+        )
+
     async def flush(self) -> None:
         await self._session.flush()
