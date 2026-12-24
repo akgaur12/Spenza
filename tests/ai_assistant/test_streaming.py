@@ -13,8 +13,10 @@ calls and tool-failure/timeout are also there, for the same "needs a
 synthetic tool, not the real registry" reason.
 """
 
+import pytest
 from httpx import AsyncClient
 
+from src.modules.ai_assistant.agent.runner import RATE_LIMIT_ERROR, _user_facing_error
 from tests.ai_assistant.conftest import InstallFakeModel
 from tests.ai_assistant.fakes import FakeChatModel, FakeTurn
 from tests.ai_assistant.helpers import create_chat, login_user_a, parse_sse
@@ -101,3 +103,46 @@ async def test_agent_failure_emits_run_failed(
     run_response = await client.get(f"/api/v1/chats/{chat['id']}")
     assert messages_response.status_code == 200
     assert run_response.status_code == 200
+
+
+class _FakeRateLimitError(Exception):
+    status_code = 429
+
+
+async def test_provider_rate_limit_shows_friendly_message(
+    client: AsyncClient, email_backend: RecordingEmailBackend, install_fake_model: InstallFakeModel
+) -> None:
+    await login_user_a(client, email_backend)
+    chat = await create_chat(client)
+    install_fake_model(
+        FakeChatModel(
+            turns=[FakeTurn(error=_FakeRateLimitError("Rate limit reached for org_123 ..."))]
+        )
+    )
+
+    response = await client.post(f"/api/v1/chats/{chat['id']}/messages", json={"message": "Hi"})
+
+    failed = dict(parse_sse(response.text))["run_failed"]
+    assert "usage limit" in str(failed["error"])
+    assert "org_123" not in str(failed["error"])
+
+
+@pytest.mark.parametrize(
+    ("provider_text", "expected"),
+    [
+        ("... Please try again in 14m24s. Need more tokens?", "about 15 minutes"),
+        ("Please try again in 2.5s.", "a few seconds"),
+        ("Please try again in 1h2m3s", "about 2 hours"),
+        ("Please try again in 340ms", "a few seconds"),
+        ("Please try again in 45s", "about 45 seconds"),
+    ],
+)
+def test_rate_limit_message_includes_wait_time(provider_text: str, expected: str) -> None:
+    message = _user_facing_error(_FakeRateLimitError(provider_text))
+
+    assert expected in message
+    assert "Need more tokens" not in message
+
+
+def test_rate_limit_without_wait_time_uses_generic_message() -> None:
+    assert _user_facing_error(_FakeRateLimitError("slow down")) == RATE_LIMIT_ERROR

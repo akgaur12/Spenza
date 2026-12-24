@@ -9,6 +9,8 @@ supports cooperative cancellation via `run_registry`.
 """
 
 import asyncio
+import math
+import re
 import uuid
 from collections.abc import AsyncIterator, Sequence
 from dataclasses import dataclass
@@ -44,6 +46,60 @@ class AgentRunResult:
     metadata: RunMetadata
     status: Literal["completed", "failed", "cancelled"]
     error: str | None = None
+
+
+GENERIC_ERROR = "The assistant failed to respond. Please try again."
+RATE_LIMIT_ERROR = (
+    "The AI service is busy or has reached its usage limit right now. "
+    "Please try again in a few minutes."
+)
+
+
+_RETRY_AFTER_RE = re.compile(r"try again in\s+((?:\d+(?:\.\d+)?(?:ms|h|m|s))+)", re.IGNORECASE)
+_DURATION_PART_RE = re.compile(r"(\d+(?:\.\d+)?)(ms|h|m|s)", re.IGNORECASE)
+_UNIT_SECONDS = {"ms": 0.001, "s": 1.0, "m": 60.0, "h": 3600.0}
+
+
+def _retry_after_seconds(message: str) -> float | None:
+    """Parses providers' "Please try again in 14m24s" / "2.5s" / "1h2m"."""
+    match = _RETRY_AFTER_RE.search(message)
+    if match is None:
+        return None
+    return sum(
+        float(value) * _UNIT_SECONDS[unit.lower()]
+        for value, unit in _DURATION_PART_RE.findall(match.group(1))
+    )
+
+
+def _format_wait(seconds: float) -> str:
+    if seconds < 60:
+        return "a few seconds" if seconds <= 5 else f"about {math.ceil(seconds)} seconds"
+    minutes = math.ceil(seconds / 60)
+    if minutes < 60:
+        return f"about {minutes} minute{'s' if minutes != 1 else ''}"
+    hours = math.ceil(minutes / 60)
+    return f"about {hours} hour{'s' if hours != 1 else ''}"
+
+
+def _user_facing_error(exc: BaseException | None) -> str:
+    """A safe, human message for a failed run. Provider-agnostic: any SDK's
+    rate-limit error (HTTP 429 / a `RateLimit*` class) maps to a "try again
+    later" message. Never includes the raw provider text, which can carry
+    org ids and billing links.
+    """
+    seen: set[int] = set()
+    while exc is not None and id(exc) not in seen:
+        seen.add(id(exc))
+        if getattr(exc, "status_code", None) == 429 or "ratelimit" in type(exc).__name__.lower():
+            wait = _retry_after_seconds(str(exc))
+            if wait is None:
+                return RATE_LIMIT_ERROR
+            return (
+                "The AI service has reached its usage limit right now. "
+                f"Please try again in {_format_wait(wait)}."
+            )
+        exc = exc.__cause__ or exc.__context__
+    return GENERIC_ERROR
 
 
 class RunRegistry:
@@ -186,7 +242,7 @@ class AgentRunner:
                 logger.exception(
                     "ai.agent.run_failed", run_id=str(run_id), exc_info=driver_task.exception()
                 )
-                error = "The assistant failed to respond. Please try again."
+                error = _user_facing_error(driver_task.exception())
                 finish("failed", error)
                 yield run_failed(str(run_id), error=error)
                 return
