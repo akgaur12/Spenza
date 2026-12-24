@@ -1,4 +1,4 @@
-"""The 9 SSE event types the assistant streams to the client, and the
+"""The 10 SSE event types the assistant streams to the client, and the
 dataclass used to carry them from `agent.callbacks`/`agent.runner` through
 `ai_assistant.service` to `streaming.sse`.
 
@@ -24,6 +24,9 @@ class SSEEventType(StrEnum):
     RUN_COMPLETED = "run_completed"
     RUN_FAILED = "run_failed"
     RUN_CANCELLED = "run_cancelled"
+    # Added after the original 9; emitted only when the user's assistant may
+    # propose expense writes, so existing clients never see it.
+    ACTION_PROPOSED = "action_proposed"
 
 
 @dataclass(frozen=True, slots=True)
@@ -66,3 +69,24 @@ def run_failed(run_id: str, *, error: str) -> SSEEvent:
 
 def run_cancelled(run_id: str) -> SSEEvent:
     return SSEEvent(SSEEventType.RUN_CANCELLED, {"run_id": run_id, "status": "cancelled"})
+
+
+def action_proposed(
+    *,
+    action_id: str,
+    action_type: str,
+    summary: dict[str, Any],
+    previous: dict[str, Any] | None,
+    expense_id: str | None,
+    expires_at: str,
+) -> SSEEvent:
+    data: dict[str, Any] = {
+        "action_id": action_id,
+        "action_type": action_type,
+        "summary": summary,
+        "expense_id": expense_id,
+        "expires_at": expires_at,
+    }
+    if previous is not None:
+        data["previous"] = previous
+    return SSEEvent(SSEEventType.ACTION_PROPOSED, data)

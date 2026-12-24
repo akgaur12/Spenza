@@ -52,3 +52,30 @@ class ChatRunStatus(StrEnum):
     COMPLETED = "completed"
     FAILED = "failed"
     CANCELLED = "cancelled"
+
+
+class PendingActionType(StrEnum):
+    """What a pending AI proposal will do once the user confirms it.
+    Deliberately has no delete member — the assistant can never delete.
+    """
+
+    CREATE_EXPENSE = "create_expense"
+    UPDATE_EXPENSE = "update_expense"
+
+
+class PendingActionStatus(StrEnum):
+    """Lifecycle of an `AIPendingAction`.
+
+    PENDING    -> proposed, awaiting the user's decision.
+    CONFIRMED  -> the user confirmed and the write was executed; terminal.
+    CANCELLED  -> the user dismissed it; terminal.
+    EXPIRED    -> not confirmed before `expires_at`; terminal.
+    FAILED     -> confirmed but the write was rejected (e.g. the category
+                  or expense no longer exists); terminal.
+    """
+
+    PENDING = "pending"
+    CONFIRMED = "confirmed"
+    CANCELLED = "cancelled"
+    EXPIRED = "expired"
+    FAILED = "failed"

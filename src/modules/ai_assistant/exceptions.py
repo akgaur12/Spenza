@@ -71,6 +71,41 @@ class AIAssistantDisabledError(ForbiddenError):
     error_code = "AI_ASSISTANT_DISABLED"
 
 
+class AIExpenseModificationDisabledError(ForbiddenError):
+    """The current user has not been granted permission to let the AI
+    assistant modify expenses.
+    """
+
+    error_code = "AI_EXPENSE_MODIFICATION_DISABLED"
+
+
+class AIActionNotFoundError(NotFoundError):
+    """No AI action owned by the current user matches the given identifier."""
+
+    error_code = "AI_ACTION_NOT_FOUND"
+
+
+class AIActionNotPendingError(ConflictError):
+    """The action was already cancelled or failed, so it can't be
+    confirmed/cancelled (a repeated confirm of a *confirmed* action is
+    idempotent and never raises this).
+    """
+
+    error_code = "AI_ACTION_NOT_PENDING"
+
+
+class AIActionFailedError(ConflictError):
+    """The action was confirmed but could not be applied."""
+
+    error_code = "AI_ACTION_FAILED"
+
+
+class AIActionExpiredError(ConflictError):
+    """The action was not confirmed within its time window."""
+
+    error_code = "AI_ACTION_EXPIRED"
+
+
 class AIChatRateLimitedError(TooManyRequestsError):
     """The user's per-minute message limit has been reached."""
 

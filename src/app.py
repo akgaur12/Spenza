@@ -25,7 +25,7 @@ from src.modules.ai_assistant.admin_router import admin_ai_assistant_router  # n
 from src.modules.ai_assistant.observability.router import (  # noqa: E402
     admin_ai_assistant_observability_router,
 )
-from src.modules.ai_assistant.router import chat_router  # noqa: E402
+from src.modules.ai_assistant.router import action_router, chat_router  # noqa: E402
 from src.modules.analytics.router import analytics_router  # noqa: E402
 from src.modules.categories.admin_router import admin_category_router  # noqa: E402
 from src.modules.categories.router import category_router  # noqa: E402
@@ -103,6 +103,7 @@ def create_app() -> FastAPI:
     app.include_router(admin_email_router)
     app.include_router(admin_stats_router)
     app.include_router(chat_router)
+    app.include_router(action_router)
     app.include_router(admin_ai_assistant_router)
     app.include_router(admin_ai_assistant_observability_router)
     app.include_router(health_router)

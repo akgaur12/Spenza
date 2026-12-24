@@ -31,12 +31,22 @@ from langgraph.graph.state import CompiledStateGraph
 
 from src.core.logger import get_logger
 from src.modules.ai_assistant.agent.state import AgentState
-from src.modules.ai_assistant.streaming.events import SSEEvent, tool_result, tool_started
+from src.modules.ai_assistant.streaming.events import (
+    SSEEvent,
+    action_proposed,
+    tool_result,
+    tool_started,
+)
 
 logger = get_logger(__name__)
 
 CALL_MODEL = "call_model"
 EXECUTE_TOOLS = "execute_tools"
+
+# Write-proposal tools (`tools.expense_actions`) are the only tools whose
+# successful result also produces an `action_proposed` SSE event.
+PROPOSAL_TOOL_PREFIX = "propose_"
+PENDING_CONFIRMATION = "pending_confirmation"
 
 EventSink = Callable[[SSEEvent], Awaitable[None]]
 
@@ -69,6 +79,26 @@ def _build_execute_tools(
     return execute_tools
 
 
+def _parse_proposal(content: str) -> SSEEvent | None:
+    """The `action_proposed` event for a successful `propose_*` result, or
+    `None` when the tool refused (its result carries an `error` instead).
+    """
+    try:
+        data = json.loads(content)
+    except ValueError:
+        return None
+    if not isinstance(data, dict) or data.get("status") != PENDING_CONFIRMATION:
+        return None
+    return action_proposed(
+        action_id=data["proposal_id"],
+        action_type=data["action_type"],
+        summary=data["summary"],
+        previous=data.get("previous"),
+        expense_id=data.get("expense_id"),
+        expires_at=data["expires_at"],
+    )
+
+
 async def _invoke_one(
     tools_by_name: dict[str, BaseTool],
     call: ToolCall,
@@ -84,7 +114,16 @@ async def _invoke_one(
     try:
         result = await asyncio.wait_for(tool.ainvoke(call["args"]), timeout=tool_timeout_seconds)
         content = result if isinstance(result, str) else json.dumps(result, default=str)
-        await on_event(tool_result(call["name"], status="ok"))
+        proposal: SSEEvent | None = None
+        is_proposal_tool = call["name"].startswith(PROPOSAL_TOOL_PREFIX)
+        if is_proposal_tool:
+            proposal = _parse_proposal(content)
+        # A refused/invalid proposal is still reported to the model, but the
+        # UI should see the tool as failed.
+        failed = is_proposal_tool and proposal is None
+        await on_event(tool_result(call["name"], status="error" if failed else "ok"))
+        if proposal is not None:
+            await on_event(proposal)
     except TimeoutError:
         logger.warning("ai.tool.timeout", tool=call["name"])
         content = json.dumps({"error": "This tool took too long to respond."})

@@ -211,6 +211,12 @@ class Settings(BaseSettings):
     # itself is per-user and opt-in (a disabled user has no rate to limit).
     AI_CHAT_REQUESTS_PER_MINUTE: int = 10
     AI_TITLE_GENERATION_ENABLED: bool = True
+    # Expense write proposals (`propose_*` tools): how long a pending
+    # proposal stays confirmable, how many unresolved ones a user may hold
+    # at once, and a per-user per-minute cap on creating new ones.
+    AI_ACTION_TTL_MINUTES: int = 10
+    AI_MAX_PENDING_ACTIONS_PER_USER: int = 10
+    AI_ACTION_PROPOSALS_PER_MINUTE: int = 10
 
     @computed_field  # type: ignore[prop-decorator]
     @property

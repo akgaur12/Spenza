@@ -26,6 +26,7 @@ from src.modules.ai_assistant.exceptions import (
     AIChatMonthlyChatLimitExceededError,
     AIChatMonthlyLimitExceededError,
     AIChatRateLimitedError,
+    AIExpenseModificationDisabledError,
 )
 from src.modules.ai_assistant.models import AIAssistantPermission
 from src.modules.ai_assistant.permissions.repository import AIAssistantPermissionRepository
@@ -49,6 +50,7 @@ class ResolvedPermission:
     """
 
     enabled: bool
+    can_modify_expenses: bool
     max_messages_per_minute: int | None
     max_messages_per_day: int | None
     max_messages_per_month: int | None
@@ -60,6 +62,7 @@ def _resolve(row: AIAssistantPermission | None) -> ResolvedPermission:
     if row is None:
         return ResolvedPermission(
             enabled=_DEFAULT_ENABLED,
+            can_modify_expenses=False,
             max_messages_per_minute=None,
             max_messages_per_day=None,
             max_messages_per_month=None,
@@ -68,6 +71,7 @@ def _resolve(row: AIAssistantPermission | None) -> ResolvedPermission:
         )
     return ResolvedPermission(
         enabled=row.enabled,
+        can_modify_expenses=row.can_modify_expenses,
         max_messages_per_minute=row.max_messages_per_minute,
         max_messages_per_day=row.max_messages_per_day,
         max_messages_per_month=row.max_messages_per_month,
@@ -113,6 +117,7 @@ class AIAssistantPermissionService:
         usage = await self.get_usage(user_id)
         return AIAssistantPermissionResponse(
             enabled=resolved.enabled,
+            can_modify_expenses=resolved.can_modify_expenses,
             max_messages_per_minute=resolved.max_messages_per_minute,
             max_messages_per_day=resolved.max_messages_per_day,
             max_messages_per_month=resolved.max_messages_per_month,
@@ -126,6 +131,7 @@ class AIAssistantPermissionService:
         usage = await self.get_usage(user_id)
         return AIAssistantMeStatus(
             enabled=resolved.enabled,
+            can_modify_expenses=resolved.can_modify_expenses,
             max_messages_per_day=resolved.max_messages_per_day,
             max_messages_per_month=resolved.max_messages_per_month,
             max_new_chats_per_day=resolved.max_new_chats_per_day,
@@ -202,3 +208,13 @@ class AIAssistantPermissionService:
             count = await self._messages.count_user_messages_since(user.id, _month_start_utc())
             if count >= resolved.max_messages_per_month:
                 raise AIChatMonthlyLimitExceededError()
+
+    async def check_can_modify_expenses(self, user: User) -> None:
+        """Gate for the confirm endpoint — the only path that writes. Needs
+        both the assistant itself and the separate write flag.
+        """
+        resolved = await self.get_resolved(user.id)
+        if not resolved.enabled:
+            raise AIAssistantDisabledError()
+        if not resolved.can_modify_expenses:
+            raise AIExpenseModificationDisabledError()

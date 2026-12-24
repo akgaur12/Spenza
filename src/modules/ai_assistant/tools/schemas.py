@@ -131,3 +131,40 @@ class GetUpcomingRecurringExpensesArgs(BaseModel):
 
 class GetReportSummaryArgs(DateRangeArgs):
     pass
+
+
+_SPENT_AT_DESC = (
+    "When the money was spent: ISO date (YYYY-MM-DD) or datetime, read in the user's "
+    "timezone. Omit for 'now'. Resolve words like 'yesterday' to a concrete date first."
+)
+
+
+class ProposeCreateExpenseArgs(BaseModel):
+    description: str = Field(..., description="What the expense was for, e.g. 'Lunch'.")
+    amount: float = Field(
+        ..., allow_inf_nan=False, description="Amount in INR, e.g. 250 or 99.5. Must be > 0."
+    )
+    category: str = Field(..., description="Name of one of the user's categories.")
+    spent_at: str | None = Field(default=None, description=_SPENT_AT_DESC)
+
+    model_config = ConfigDict(
+        json_schema_extra={"example": {"description": "Lunch", "amount": 250, "category": "Food"}}
+    )
+
+
+class ProposeUpdateExpenseArgs(BaseModel):
+    expense_id: str = Field(
+        ..., description="Exact id of the expense to change, from get_expenses/get_expense."
+    )
+    description: str | None = Field(default=None, description="New description, if changing.")
+    amount: float | None = Field(
+        default=None, allow_inf_nan=False, description="New amount in INR, if changing."
+    )
+    category: str | None = Field(default=None, description="New category name, if changing.")
+    spent_at: str | None = Field(default=None, description=_SPENT_AT_DESC)
+
+    model_config = ConfigDict(
+        json_schema_extra={
+            "example": {"expense_id": "5e2f3f3a-8b8a-4b1a-9a1a-6f6a1e2c9d10", "amount": 300}
+        }
+    )

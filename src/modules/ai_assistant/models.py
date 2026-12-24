@@ -15,7 +15,7 @@ trick already used by `Notification.payload` in
 """
 
 import uuid
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy import (
@@ -28,13 +28,20 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
     Uuid,
+    false,
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 from sqlalchemy.types import JSON
 
 from src.core.database import Base, TimestampMixin, UTCDateTime
-from src.modules.ai_assistant.enums import ChatMessageRole, ChatRunStatus, LLMProvider
+from src.modules.ai_assistant.enums import (
+    ChatMessageRole,
+    ChatRunStatus,
+    LLMProvider,
+    PendingActionStatus,
+    PendingActionType,
+)
 
 # Generic `JSON` everywhere except Postgres, where it renders as the real
 # `JSONB` type — matches `notifications.models._JSONVariant` exactly, so no
@@ -181,6 +188,65 @@ class AIAssistantPermission(TimestampMixin, Base):
     max_messages_per_month: Mapped[int | None] = mapped_column(Integer, nullable=True)
     max_new_chats_per_day: Mapped[int | None] = mapped_column(Integer, nullable=True)
     max_new_chats_per_month: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # Separate opt-in from `enabled`: whether the assistant may *propose*
+    # expense creates/edits (which the user must still confirm). When
+    # False, the propose tools aren't bound to the model at all.
+    can_modify_expenses: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=false(), nullable=False
+    )
 
     def __repr__(self) -> str:
         return f"AIAssistantPermission(user_id={self.user_id}, enabled={self.enabled})"
+
+
+class AIPendingAction(Base):
+    """A write the assistant has *proposed* but not performed. The LLM
+    only ever creates these (via the `propose_*` tools); the row becomes a
+    real expense write only when the user calls the confirm endpoint — the
+    one and only code path that writes (see `actions.service`).
+
+    `payload` holds the proposed values and, for updates, the previous
+    values (so a UI can render a diff). `message_id` links the proposal to
+    the assistant message that produced it, so chat history can re-render
+    the confirmation card with its current status.
+    """
+
+    __tablename__ = "ai_pending_actions"
+    __table_args__ = (
+        Index("ix_ai_pending_actions_user_id_status", "user_id", "status"),
+        Index("ix_ai_pending_actions_user_id_created_at", "user_id", "created_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    chat_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("chats.id", ondelete="CASCADE"), nullable=False
+    )
+    message_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid, ForeignKey("chat_messages.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    action_type: Mapped[PendingActionType] = mapped_column(
+        Enum(PendingActionType, native_enum=False, length=20), nullable=False
+    )
+    payload: Mapped[dict[str, Any]] = mapped_column(_JSONVariant, nullable=False)
+    status: Mapped[PendingActionStatus] = mapped_column(
+        Enum(PendingActionStatus, native_enum=False, length=20),
+        default=PendingActionStatus.PENDING,
+        nullable=False,
+    )
+    result_expense_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid, ForeignKey("expenses.id", ondelete="SET NULL"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        UTCDateTime, default=lambda: datetime.now(UTC), nullable=False
+    )
+    expires_at: Mapped[datetime] = mapped_column(UTCDateTime, nullable=False)
+    resolved_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+
+    def __repr__(self) -> str:
+        return (
+            f"AIPendingAction(id={self.id}, user_id={self.user_id}, "
+            f"type={self.action_type}, status={self.status})"
+        )

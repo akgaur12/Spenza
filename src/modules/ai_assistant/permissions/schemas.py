@@ -13,6 +13,7 @@ class AIAssistantPermissionUpdate(BaseModel):
     """
 
     enabled: bool | None = None
+    can_modify_expenses: bool | None = None
     max_messages_per_minute: int | None = Field(default=None, ge=0)
     max_messages_per_day: int | None = Field(default=None, ge=0)
     max_messages_per_month: int | None = Field(default=None, ge=0)
@@ -23,6 +24,7 @@ class AIAssistantPermissionUpdate(BaseModel):
         json_schema_extra={
             "example": {
                 "enabled": True,
+                "can_modify_expenses": False,
                 "max_messages_per_minute": 5,
                 "max_messages_per_day": 100,
                 "max_messages_per_month": 2000,
@@ -50,6 +52,7 @@ class AIAssistantPermissionResponse(AIAssistantUsage):
     """
 
     enabled: bool
+    can_modify_expenses: bool
     max_messages_per_minute: int | None
     max_messages_per_day: int | None
     max_messages_per_month: int | None
@@ -66,6 +69,7 @@ class AIAssistantMeStatus(AIAssistantUsage):
     """
 
     enabled: bool
+    can_modify_expenses: bool
     max_messages_per_day: int | None
     max_messages_per_month: int | None
     max_new_chats_per_day: int | None

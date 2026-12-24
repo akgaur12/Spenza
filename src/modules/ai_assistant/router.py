@@ -21,7 +21,10 @@ from fastapi import APIRouter, Depends, Query, status
 from fastapi.responses import StreamingResponse
 
 from src.core.responses import SuccessResponse
-from src.modules.ai_assistant.dependencies import get_chat_service
+from src.modules.ai_assistant.actions.schemas import ActionResultResponse, to_action_state
+from src.modules.ai_assistant.actions.service import PendingActionService
+from src.modules.ai_assistant.dependencies import get_chat_service, get_pending_action_service
+from src.modules.ai_assistant.models import AIPendingAction
 from src.modules.ai_assistant.schemas import (
     ChatCreate,
     ChatListResponse,
@@ -35,6 +38,8 @@ from src.modules.ai_assistant.schemas import (
 )
 from src.modules.ai_assistant.service import ChatService
 from src.modules.ai_assistant.streaming.sse import sse_response
+from src.modules.expenses.models import Expense
+from src.modules.expenses.schemas import to_response as to_expense_response
 from src.modules.users.dependencies import CurrentUser
 
 chat_router = APIRouter(prefix="/api/v1/chats", tags=["chats"])
@@ -136,10 +141,11 @@ async def list_messages(
         chat_id, current_user, page=page, page_size=page_size
     )
     total_pages = -(-total // page_size) if total else 0
+    actions = await chat_service.actions_for_messages(messages, current_user)
     return SuccessResponse(
         message="OK",
         data=MessageListResponse(
-            items=[to_message_response(m) for m in messages],
+            items=[to_message_response(m, actions.get(m.id)) for m in messages],
             page=page,
             page_size=page_size,
             total=total,
@@ -153,10 +159,11 @@ async def list_messages(
     summary="Send a message and stream the assistant's response over SSE",
     description=(
         "Persists the message, then streams the agent's response as "
-        "`text/event-stream`. See the module documentation for the 9 named "
+        "`text/event-stream`. See the module documentation for the named "
         "SSE events (`run_started`, `message_started`, `tool_started`, "
         "`tool_result`, `message_delta`, `message_completed`, "
-        "`run_completed`, `run_failed`, `run_cancelled`)."
+        "`run_completed`, `run_failed`, `run_cancelled`), plus `action_proposed` "
+        "when the assistant proposes an expense add/edit for the user to confirm."
     ),
 )
 async def send_message(
@@ -182,3 +189,64 @@ async def cancel_message(
     chat_service: Annotated[ChatService, Depends(get_chat_service)],
 ) -> None:
     await chat_service.cancel_run(chat_id, message_id, current_user)
+
+
+# ── Expense-write proposals: confirm / cancel / restore ─────────────────────
+# The assistant only ever *proposes*; `confirm` below is the single code path
+# that writes. There is deliberately no delete route.
+
+action_router = APIRouter(prefix="/api/v1/ai-assistant/actions", tags=["ai-assistant"])
+
+
+def _action_result(action: AIPendingAction, expense: Expense | None) -> ActionResultResponse:
+    return ActionResultResponse(
+        action=to_action_state(action),
+        expense=to_expense_response(expense, expense.category) if expense is not None else None,
+    )
+
+
+@action_router.get(
+    "/{action_id}",
+    response_model=SuccessResponse[ActionResultResponse],
+    summary="Get a proposed action's current state (e.g. after a page reload)",
+)
+async def get_action(
+    action_id: uuid.UUID,
+    current_user: CurrentUser,
+    service: Annotated[PendingActionService, Depends(get_pending_action_service)],
+) -> SuccessResponse[ActionResultResponse]:
+    action, expense = await service.get_state(action_id, current_user)
+    return SuccessResponse(message="OK", data=_action_result(action, expense))
+
+
+@action_router.post(
+    "/{action_id}/confirm",
+    response_model=SuccessResponse[ActionResultResponse],
+    summary="Confirm a proposed expense add/edit and apply it",
+    description=(
+        "Idempotent: confirming an already-confirmed action returns the same "
+        "result without writing again. Requires the user's `can_modify_expenses` "
+        "permission (403 otherwise)."
+    ),
+)
+async def confirm_action(
+    action_id: uuid.UUID,
+    current_user: CurrentUser,
+    service: Annotated[PendingActionService, Depends(get_pending_action_service)],
+) -> SuccessResponse[ActionResultResponse]:
+    action, expense = await service.confirm(action_id, current_user)
+    return SuccessResponse(message="Action confirmed", data=_action_result(action, expense))
+
+
+@action_router.post(
+    "/{action_id}/cancel",
+    response_model=SuccessResponse[ActionResultResponse],
+    summary="Dismiss a proposed expense add/edit without applying it",
+)
+async def cancel_action(
+    action_id: uuid.UUID,
+    current_user: CurrentUser,
+    service: Annotated[PendingActionService, Depends(get_pending_action_service)],
+) -> SuccessResponse[ActionResultResponse]:
+    action = await service.cancel(action_id, current_user)
+    return SuccessResponse(message="Action cancelled", data=_action_result(action, None))

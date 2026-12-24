@@ -29,6 +29,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.core.app_config import settings
 from src.core.database import AsyncSessionLocal
 from src.core.logger import get_logger
+from src.modules.ai_assistant.actions.schemas import ActionState
+from src.modules.ai_assistant.actions.service import PendingActionService
 from src.modules.ai_assistant.agent.prompts import build_system_message, build_title_system_message
 from src.modules.ai_assistant.agent.runner import AgentRunner, AgentRunResult, run_registry
 from src.modules.ai_assistant.enums import ChatMessageRole, ChatRunStatus
@@ -67,9 +69,14 @@ class PreparedRun:
     run: ChatRun
 
 
-def _to_lc_message(message: ChatMessage) -> BaseMessage:
+def _to_lc_message(message: ChatMessage, cards: list[ActionState] | None = None) -> BaseMessage:
     if message.role is ChatMessageRole.ASSISTANT:
-        return AIMessage(content=message.content)
+        notes = "".join(
+            f"\n[Proposal card shown to the user: {c.action_type.value} "
+            f'"{c.summary.description}" ₹{c.summary.amount}, status: {c.status.value}]'
+            for c in cards or []
+        )
+        return AIMessage(content=message.content + notes)
     return HumanMessage(content=message.content)
 
 
@@ -134,6 +141,16 @@ class ChatService:
         offset = (page - 1) * page_size
         return await self._messages.list_for_chat(chat_id, offset=offset, limit=page_size)
 
+    async def actions_for_messages(
+        self, messages: list[ChatMessage], user: User
+    ) -> dict[uuid.UUID, list[ActionState]]:
+        """Confirmation-card state of every AI proposal attached to these
+        messages, so history can re-render each card with its live status.
+        """
+        return await PendingActionService(self._session).states_for_messages(
+            [m.id for m in messages], user
+        )
+
     # ── Send message / run lifecycle ─────────────────────────────────────
 
     async def prepare_run(self, chat_id: uuid.UUID, user: User, data: MessageCreate) -> PreparedRun:
@@ -173,16 +190,35 @@ class ChatService:
     async def stream_run(self, prepared: PreparedRun, user: User) -> AsyncIterator[SSEEvent]:
         chat, run, assistant_message = prepared.chat, prepared.run, prepared.assistant_message
 
-        tool_ctx = ToolContext(user=user, session=self._session)
-        tools = build_tool_registry(tool_ctx)
+        # Write tools are bound only for users an admin allowed to modify
+        # expenses; otherwise the model sees read tools + read-only rules.
+        allow_writes = (await self._permissions.get_resolved(user.id)).can_modify_expenses
+        tool_ctx = ToolContext(
+            user=user,
+            session=self._session,
+            chat_id=chat.id,
+            message_id=assistant_message.id,
+        )
+        tools = build_tool_registry(tool_ctx, allow_expense_writes=allow_writes)
         model, _capabilities = LLMFactory.create(chat.provider, chat.model, tools=tools)
 
         history_rows = await self._messages.list_recent_for_context(
             chat.id, limit=settings.AI_CONTEXT_WINDOW_MESSAGES
         )
+        # History stores only reply text, not tool calls — so tell the model
+        # which earlier replies actually produced a proposal card (and its
+        # status), otherwise it imitates "please confirm the card" without
+        # ever calling the tool.
+        card_notes = (
+            await PendingActionService(self._session).states_for_messages(
+                [row.id for row in history_rows], user
+            )
+            if allow_writes
+            else {}
+        )
         lc_messages: list[BaseMessage] = [
-            build_system_message(),
-            *(_to_lc_message(row) for row in history_rows),
+            build_system_message(allow_expense_writes=allow_writes),
+            *(_to_lc_message(row, card_notes.get(row.id)) for row in history_rows),
         ]
 
         self._runs.mark_running(run, started_at=datetime.now(UTC))

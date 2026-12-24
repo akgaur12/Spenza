@@ -8,15 +8,29 @@ never touches the graph.
 
 from langchain_core.tools import BaseTool
 
-from src.modules.ai_assistant.tools import analytics, categories, expenses, recurring, reports
+from src.modules.ai_assistant.tools import (
+    analytics,
+    categories,
+    expense_actions,
+    expenses,
+    recurring,
+    reports,
+)
 from src.modules.ai_assistant.tools.context import ToolContext
 
 
-def build_tool_registry(ctx: ToolContext) -> list[BaseTool]:
-    return [
+def build_tool_registry(ctx: ToolContext, *, allow_expense_writes: bool = False) -> list[BaseTool]:
+    """`allow_expense_writes` is the user's `can_modify_expenses` flag: when
+    False the `propose_*` tools are simply not part of the registry, so the
+    model is never even offered them.
+    """
+    tools = [
         *expenses.build_tools(ctx),
         *analytics.build_tools(ctx),
         *categories.build_tools(ctx),
         *recurring.build_tools(ctx),
         *reports.build_tools(ctx),
     ]
+    if allow_expense_writes:
+        tools.extend(expense_actions.build_tools(ctx))
+    return tools

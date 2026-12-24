@@ -5,6 +5,7 @@ from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from src.modules.ai_assistant.actions.schemas import ActionState
 from src.modules.ai_assistant.enums import ChatMessageRole, LLMProvider
 from src.modules.ai_assistant.models import Chat, ChatMessage
 from src.modules.ai_assistant.validators import (
@@ -85,6 +86,10 @@ class ChatMessageResponse(BaseModel):
     content: str
     sequence: int
     created_at: datetime
+    # Expense-write proposals this assistant message produced, each with
+    # its current status (pending / confirmed / cancelled / expired /
+    # failed). Always `[]` for user messages and for messages with none.
+    actions: list[ActionState] = Field(default_factory=list)
 
 
 class MessageListResponse(BaseModel):
@@ -110,8 +115,11 @@ def to_chat_list_item(chat: Chat, message_count: int) -> ChatListItem:
     return ChatListItem(**to_chat_response(chat).model_dump(), message_count=message_count)
 
 
-def to_message_response(message: ChatMessage) -> ChatMessageResponse:
+def to_message_response(
+    message: ChatMessage, actions: list[ActionState] | None = None
+) -> ChatMessageResponse:
     return ChatMessageResponse(
+        actions=actions or [],
         id=message.id,
         role=message.role,
         content=message.content,

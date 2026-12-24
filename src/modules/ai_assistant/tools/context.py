@@ -8,6 +8,7 @@ can never appear in a tool's `args_schema` and are never fillable by the
 model.
 """
 
+import uuid
 from dataclasses import dataclass
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -19,3 +20,8 @@ from src.modules.users.models import User
 class ToolContext:
     user: User
     session: AsyncSession
+    # Where a `propose_*` tool attaches its proposal — the current chat and
+    # the assistant message being produced. Server-set like `user`, never
+    # model-fillable. Unset for read-only runs/tests that don't propose.
+    chat_id: uuid.UUID | None = None
+    message_id: uuid.UUID | None = None

@@ -10,11 +10,17 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.modules.ai_assistant.enums import ChatMessageRole, ChatRunStatus, LLMProvider
-from src.modules.ai_assistant.models import Chat, ChatMessage, ChatRun
+from src.modules.ai_assistant.enums import (
+    ChatMessageRole,
+    ChatRunStatus,
+    LLMProvider,
+    PendingActionStatus,
+    PendingActionType,
+)
+from src.modules.ai_assistant.models import AIPendingAction, Chat, ChatMessage, ChatRun
 
 # Roles surfaced to the frontend by `GET .../messages` — internal
 # system/tool turns exist only for the agent's own context.
@@ -275,6 +281,145 @@ class ChatRunRepository:
     def mark_cancelled(self, run: ChatRun, *, completed_at: datetime) -> None:
         run.status = ChatRunStatus.CANCELLED
         run.completed_at = completed_at
+
+    async def flush(self) -> None:
+        await self._session.flush()
+
+
+class PendingActionRepository:
+    """Every read is scoped by `user_id`, and every state transition is a
+    single conditional `UPDATE ... WHERE status = 'pending'` — so two
+    concurrent confirm/cancel calls can never both win (the loser's
+    `UPDATE` matches zero rows once the winner commits), on Postgres via
+    the row lock the first `UPDATE` takes and on SQLite via write
+    serialization.
+    """
+
+    def __init__(self, session: AsyncSession) -> None:
+        self._session = session
+
+    def create(
+        self,
+        *,
+        user_id: uuid.UUID,
+        chat_id: uuid.UUID,
+        message_id: uuid.UUID | None,
+        action_type: PendingActionType,
+        payload: dict[str, Any],
+        expires_at: datetime,
+    ) -> AIPendingAction:
+        action = AIPendingAction(
+            user_id=user_id,
+            chat_id=chat_id,
+            message_id=message_id,
+            action_type=action_type,
+            payload=payload,
+            status=PendingActionStatus.PENDING,
+            expires_at=expires_at,
+        )
+        self._session.add(action)
+        return action
+
+    async def get_by_id_for_user(
+        self, action_id: uuid.UUID, user_id: uuid.UUID
+    ) -> AIPendingAction | None:
+        # `populate_existing` so a row mutated by a bulk UPDATE (which
+        # bypasses the identity map) is always re-read, never stale.
+        result = await self._session.execute(
+            select(AIPendingAction)
+            .where(AIPendingAction.id == action_id, AIPendingAction.user_id == user_id)
+            .execution_options(populate_existing=True)
+        )
+        return result.scalar_one_or_none()
+
+    async def list_for_messages(
+        self, message_ids: list[uuid.UUID], user_id: uuid.UUID
+    ) -> list[AIPendingAction]:
+        if not message_ids:
+            return []
+        result = await self._session.execute(
+            select(AIPendingAction)
+            .where(AIPendingAction.message_id.in_(message_ids), AIPendingAction.user_id == user_id)
+            .order_by(AIPendingAction.created_at.asc())
+            .execution_options(populate_existing=True)
+        )
+        return list(result.scalars().all())
+
+    async def count_pending(self, user_id: uuid.UUID) -> int:
+        total = await self._session.scalar(
+            select(func.count())
+            .select_from(AIPendingAction)
+            .where(
+                AIPendingAction.user_id == user_id,
+                AIPendingAction.status == PendingActionStatus.PENDING,
+            )
+        )
+        return total or 0
+
+    async def count_created_since(self, user_id: uuid.UUID, since: datetime) -> int:
+        total = await self._session.scalar(
+            select(func.count())
+            .select_from(AIPendingAction)
+            .where(AIPendingAction.user_id == user_id, AIPendingAction.created_at >= since)
+        )
+        return total or 0
+
+    async def expire_stale(self, user_id: uuid.UUID, now: datetime) -> int:
+        result = await self._session.execute(
+            update(AIPendingAction)
+            .where(
+                AIPendingAction.user_id == user_id,
+                AIPendingAction.status == PendingActionStatus.PENDING,
+                AIPendingAction.expires_at <= now,
+            )
+            .values(status=PendingActionStatus.EXPIRED, resolved_at=now)
+            .execution_options(synchronize_session=False)
+        )
+        return int(result.rowcount or 0)  # type: ignore[attr-defined]
+
+    async def transition_from_pending(
+        self,
+        action_id: uuid.UUID,
+        user_id: uuid.UUID,
+        *,
+        to: PendingActionStatus,
+        now: datetime,
+        require_unexpired: bool,
+    ) -> bool:
+        """Atomically moves a still-`pending` action to `to`. Returns
+        whether *this* call performed the transition (False if it was
+        already resolved/expired by someone else).
+        """
+        conditions = [
+            AIPendingAction.id == action_id,
+            AIPendingAction.user_id == user_id,
+            AIPendingAction.status == PendingActionStatus.PENDING,
+        ]
+        if require_unexpired:
+            conditions.append(AIPendingAction.expires_at > now)
+        result = await self._session.execute(
+            update(AIPendingAction)
+            .where(*conditions)
+            .values(status=to, resolved_at=now)
+            .execution_options(synchronize_session=False)
+        )
+        return bool(result.rowcount)  # type: ignore[attr-defined]
+
+    async def mark_failed(self, action_id: uuid.UUID, now: datetime) -> None:
+        await self._session.execute(
+            update(AIPendingAction)
+            .where(AIPendingAction.id == action_id)
+            .values(status=PendingActionStatus.FAILED, resolved_at=now)
+            .execution_options(synchronize_session=False)
+        )
+
+    async def set_result_expense(self, action_id: uuid.UUID, expense_id: uuid.UUID) -> None:
+        await self._session.execute(
+            update(AIPendingAction)
+            .where(AIPendingAction.id == action_id)
+            .values(result_expense_id=expense_id)
+            .execution_options(synchronize_session=False)
+        )
 
     async def flush(self) -> None:
         await self._session.flush()

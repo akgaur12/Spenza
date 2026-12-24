@@ -6,7 +6,7 @@ Builds on the same pure helpers `reports` already uses for period math
 period-comparison logic — see `reports/date_range_resolver.py`.
 """
 
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 
 from src.core.periods import end_of_month, start_of_month
@@ -59,3 +59,33 @@ def percentage_change(current: Decimal, previous_total: Decimal) -> float | None
             _PERCENT, rounding=ROUND_HALF_UP
         )
     )
+
+
+def resolve_spent_at(value: str | None) -> datetime:
+    """An LLM-supplied `spent_at` -> an aware UTC datetime. Everything
+    without an explicit offset is read in `APP_TIMEZONE` (the same zone
+    "today"/"yesterday" are computed in everywhere else — there is no
+    per-user timezone yet). `None` -> now. A bare date means that local
+    day: the current time if it is today, otherwise noon (safely inside
+    the day whichever way a UTC conversion rounds). Raises `ValueError`
+    with a model-readable message on unparseable input.
+    """
+    now = datetime.now(UTC)
+    if value is None or not value.strip():
+        return now
+    text = value.strip()
+    try:
+        if len(text) == 10:
+            day = date.fromisoformat(text)
+            if day == now.astimezone(APP_TIMEZONE).date():
+                return now
+            return datetime(day.year, day.month, day.day, 12, tzinfo=APP_TIMEZONE).astimezone(UTC)
+        parsed = datetime.fromisoformat(text)
+    except ValueError:
+        raise ValueError(
+            f"Could not read spent_at {value!r}; use an ISO date (YYYY-MM-DD) "
+            "or datetime (YYYY-MM-DDTHH:MM:SS)."
+        ) from None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=APP_TIMEZONE)
+    return parsed.astimezone(UTC)
