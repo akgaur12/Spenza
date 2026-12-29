@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from src.modules.ai_assistant.agent.graph import EventSink
+from src.modules.ai_assistant.agent.text import extract_text
 from src.modules.ai_assistant.streaming.events import message_delta
 
 
@@ -26,19 +27,6 @@ class RunMetadata:
     tool_calls: int = 0
 
 
-def _extract_text(content: Any) -> str:
-    """`AIMessageChunk.content` is usually a plain string, but some
-    providers emit a list of content blocks (e.g. multimodal responses) —
-    only the text blocks are relevant to this assistant's answers.
-    """
-    if isinstance(content, str):
-        return content
-    if isinstance(content, list):
-        parts = [block.get("text", "") for block in content if isinstance(block, dict)]
-        return "".join(parts)
-    return ""
-
-
 async def consume(
     astream_events: AsyncIterator[Any], on_event: EventSink, metadata: RunMetadata
 ) -> None:
@@ -46,7 +34,7 @@ async def consume(
         kind = event.get("event")
         if kind == "on_chat_model_stream":
             chunk = event["data"]["chunk"]
-            text = _extract_text(chunk.content)
+            text = extract_text(chunk.content)
             if text:
                 await on_event(message_delta(text))
         elif kind == "on_chat_model_end":

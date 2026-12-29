@@ -156,7 +156,12 @@ def build_system_message(*, allow_expense_writes: bool = False) -> SystemMessage
 
 TITLE_SYSTEM_PROMPT = """\
 Generate a short, concise title (3-6 words) summarizing what the following \
-message is about. No quotes, no trailing punctuation, no prefix like \
+message is about. The message was sent to "Spenza Assistant", the AI \
+expense assistant built into the Spenza expense-tracking app — so if the \
+message is about the assistant itself (who it is, what it can do), title it \
+about "Spenza Assistant". Never use the name of any AI model, company or \
+product (such as ChatGPT, GPT, OpenAI, Claude, Anthropic, Gemini or Llama) \
+in the title. No quotes, no trailing punctuation, no prefix like \
 "Title:" — respond with only the title text itself.\
 """
 

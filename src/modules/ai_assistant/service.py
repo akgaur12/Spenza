@@ -18,6 +18,7 @@ something that has to be smuggled into the SSE protocol.
 """
 
 import asyncio
+import re
 import uuid
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
@@ -33,6 +34,7 @@ from src.modules.ai_assistant.actions.schemas import ActionState
 from src.modules.ai_assistant.actions.service import PendingActionService
 from src.modules.ai_assistant.agent.prompts import build_system_message, build_title_system_message
 from src.modules.ai_assistant.agent.runner import AgentRunner, AgentRunResult, run_registry
+from src.modules.ai_assistant.agent.text import extract_text
 from src.modules.ai_assistant.enums import ChatMessageRole, ChatRunStatus
 from src.modules.ai_assistant.exceptions import (
     ChatNotFoundError,
@@ -364,13 +366,39 @@ async def _generate_title(chat_id: uuid.UUID) -> None:
             response = await model.ainvoke(
                 [build_title_system_message(), HumanMessage(content=first_message.content)]
             )
-            title = _clean_title(response.content if isinstance(response.content, str) else "")
-            if title:
-                chat.title = title
-                await session.commit()
+            title = _clean_title(extract_text(response.content))
+            if not title:
+                logger.warning(
+                    "ai.chat.title_generation_empty",
+                    chat_id=str(chat_id),
+                    provider=chat.provider.value,
+                    model=chat.model,
+                )
+                return
+            chat.title = title
+            await session.commit()
     except Exception:
         logger.exception("ai.chat.title_generation_failed", chat_id=str(chat_id))
 
 
+_THINK_BLOCK_RE = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
+_UNCLOSED_THINK_RE = re.compile(r"<think>.*", re.DOTALL | re.IGNORECASE)
+# The title model sometimes names itself when a message is about the
+# assistant ("ChatGPT self introduction"); that's never the product here.
+_AI_BRAND_RE = re.compile(
+    r"\b(?:chat\s?gpt|open\s?ai|anthropic|claude|gemini|llama|mistral)\b", re.IGNORECASE
+)
+_ASSISTANT_NAME = "Spenza Assistant"
+_QUOTES = " \t\"'`\u201c\u201d\u2018\u2019"
+
+
 def _clean_title(raw: str) -> str:
-    return raw.strip().strip('"').strip("'").strip()[:MAX_TITLE_LENGTH]
+    """The first non-empty line of the model's answer — minus any
+    `<think>...</think>` reasoning, surrounding quotes, and trailing
+    punctuation — capped at `MAX_TITLE_LENGTH`. Empty if nothing usable.
+    """
+    text = _UNCLOSED_THINK_RE.sub("", _THINK_BLOCK_RE.sub("", raw))
+    first_line = next((line.strip() for line in text.splitlines() if line.strip()), "")
+    title = first_line.strip(_QUOTES).rstrip(" .,;:!?…").strip(_QUOTES)
+    title = _AI_BRAND_RE.sub(_ASSISTANT_NAME, title)
+    return title[:MAX_TITLE_LENGTH]
